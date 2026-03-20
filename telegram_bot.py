@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
 Telegram Bot Integration for Multi-Agent CrewAI Team
-Controls the CrewAI team via Telegram commands
+Controls the CrewAI team via Telegram commands with status tracking
 """
 
 import os
 import sys
 import asyncio
+import time
+from datetime import datetime
 from dotenv import load_dotenv
-from telegram import Update
+from telegram import Update, ParseMode
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from crewai import Agent, Task, Crew, Process
-from langchain_ollama import ChatOllama
 
 # Load environment variables
 load_dotenv()
@@ -24,27 +25,19 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "glm-4.7-flash:latest")
 os.environ.setdefault("OPENAI_API_KEY", "not-needed-for-ollama")
 os.environ.setdefault("OPENAI_API_BASE", OLLAMA_BASE_URL)
 
-# Initialize the LLM
-llm = ChatOllama(
-    base_url=OLLAMA_BASE_URL,
-    model=OLLAMA_MODEL,
-    temperature=0.7,
-)
-
 # Bot configuration
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "8653461556:AAGaJy-G4xCAALHKwaYTivfH6cIYMiwJcjo")
 
-# Store active crews
+# Store active crews and their status
 active_crews = {}
+workflow_status = {}
 
-# Helper functions
 def create_ba_agent():
     """Business Analyst Agent"""
     return Agent(
         role="Business Analyst",
         goal="Analyze business requirements and create detailed specifications",
         backstory="You are an experienced Business Analyst with 10+ years of experience.",
-        llm=llm,
         verbose=False,
     )
 
@@ -54,7 +47,6 @@ def create_dev_agent():
         role="Senior Developer",
         goal="Write clean, efficient, and well-documented code",
         backstory="You are a Senior Developer with expertise in modern frameworks.",
-        llm=llm,
         verbose=False,
     )
 
@@ -64,7 +56,6 @@ def create_qc_agent():
         role="Quality Control Specialist",
         goal="Ensure the highest quality of deliverables through thorough testing",
         backstory="You are a meticulous QC Specialist who never misses bugs.",
-        llm=llm,
         verbose=False,
     )
 
@@ -74,47 +65,51 @@ def create_po_agent():
         role="Product Owner",
         goal="Define product vision, prioritize features, and ensure stakeholder satisfaction",
         backstory="You are a visionary Product Owner who understands both business and technology.",
-        llm=llm,
         verbose=False,
     )
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /start command"""
     await update.message.reply_text(
-        "🤖 *Multi-Agent CrewAI Bot*\n\n"
+        "*🤖 Multi-Agent CrewAI Bot*\n\n"
         "Hello! I'm your multi-agent CrewAI team assistant.\n\n"
         "Available commands:\n"
         "/start - Show this help message\n"
         "/status - Check bot status\n"
         "/project - Create a new project crew\n"
         "/tasks <description> - Run tasks with your crew\n"
-        "/agents - List available agents\n",
-        parse_mode="Markdown"
+        "/agents - List available agents\n"
+        "/stats - Show workflow statistics",
+        parse_mode=ParseMode.MARKDOWN
     )
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /status command"""
+    active_count = len(active_crews)
+    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
     await update.message.reply_text(
-        "📊 *CrewAI Bot Status*\n\n"
+        f"*📊 CrewAI Bot Status*\n\n"
         f"🤖 Model: {OLLAMA_MODEL}\n"
         f"🔗 Ollama URL: {OLLAMA_BASE_URL}\n"
-        f"👥 Active Crews: {len(active_crews)}\n\n"
+        f"👥 Active Crews: {active_count}\n"
+        f"⏰ Current Time: {current_time}\n\n"
         "Status: ✅ Online",
-        parse_mode="Markdown"
+        parse_mode=ParseMode.MARKDOWN
     )
 
 async def list_agents(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /agents command"""
     agents = [
-        "BA - Business Analyst (Requirements analysis)",
-        "DEV - Senior Developer (Code implementation)",
-        "QC - Quality Control (Testing & validation)",
-        "PO - Product Owner (Vision & priorities)"
+        "📊 BA - Business Analyst (Requirements analysis)",
+        "💻 DEV - Senior Developer (Code implementation)",
+        "✅ QC - Quality Control (Testing & validation)",
+        "🎯 PO - Product Owner (Vision & priorities)"
     ]
     
     await update.message.reply_text(
-        "👥 *Available Agents*\n\n" + "\n".join(agents),
-        parse_mode="Markdown"
+        "*👥 Available Agents*\n\n" + "\n".join(agents),
+        parse_mode=ParseMode.MARKDOWN
     )
 
 async def create_project_crew(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -124,7 +119,7 @@ async def create_project_crew(update: Update, context: ContextTypes.DEFAULT_TYPE
     if user_id in active_crews:
         await update.message.reply_text(
             "⚠️ You already have an active crew. Complete it or use /stop to create a new one.",
-            parse_mode="Markdown"
+            parse_mode=ParseMode.MARKDOWN
         )
         return
     
@@ -167,14 +162,45 @@ async def create_project_crew(update: Update, context: ContextTypes.DEFAULT_TYPE
         verbose=False,
     )
     
-    active_crews[user_id] = crew
+    active_crews[user_id] = {
+        "crew": crew,
+        "status": "idle",
+        "start_time": datetime.now().isoformat(),
+        "stats": {
+            "total_time": 0,
+            "agents": {},
+            "steps": []
+        }
+    }
     
     await update.message.reply_text(
-        "✅ *Project crew created!*\n\n"
+        "*✅ Project crew created!*\n\n"
         "Your multi-agent team is ready to work.\n"
         "Use /tasks <description> to give your crew a job.",
-        parse_mode="Markdown"
+        parse_mode=ParseMode.MARKDOWN
     )
+
+def print_workflow_status(stats, step_name, agent_name, status="working"):
+    """Print workflow status"""
+    timestamp = datetime.now().strftime("%H:%M:%S")
+    emoji = {
+        "working": "➡️",
+        "completed": "✅",
+        "error": "❌"
+    }.get(status, "➡️")
+    
+    if status == "working":
+        print(f"{timestamp} {emoji} [{agent_name}] {step_name}...")
+    else:
+        print(f"{timestamp} {emoji} [{agent_name}] {step_name} completed!")
+    
+    # Update stats
+    stats["steps"].append({
+        "step": step_name,
+        "agent": agent_name,
+        "status": status,
+        "timestamp": timestamp
+    })
 
 async def run_tasks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /tasks command - Run tasks with the crew"""
@@ -183,51 +209,141 @@ async def run_tasks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if user_id not in active_crews:
         await update.message.reply_text(
             "❌ No active crew found. Use /project to create one first.",
-            parse_mode="Markdown"
+            parse_mode=ParseMode.MARKDOWN
         )
         return
     
     # Get task description from command
     task_description = " ".join(context.args) if context.args else "Complete your assigned tasks"
     
-    await update.message.reply_text(
-        f"🚀 *Starting crew with task:*\n\n{task_description}\n\n"
+    # Update status
+    active_crews[user_id]["status"] = "working"
+    active_crews[user_id]["start_time"] = datetime.now().isoformat()
+    
+    # Send starting message
+    start_msg = await update.message.reply_text(
+        f"*🚀 Starting crew with task:*\n\n"
+        f"{task_description}\n\n"
         f"*Please wait while your multi-agent team works...*",
-        parse_mode="Markdown"
+        parse_mode=ParseMode.MARKDOWN
+    )
+    
+    # Show status updates
+    await update.message.reply_text(
+        "*🤖 Workflow Progress:*\n\n"
+        "1️⃣ [BA] Analyzing requirements...\n"
+        "2️⃣ [DEV] Creating technical design...\n"
+        "3️⃣ [DEV] Implementing solution...\n"
+        "4️⃣ [QC] Creating test plan...\n"
+        "5️⃣ [PO] Reviewing deliverables...",
+        parse_mode=ParseMode.MARKDOWN
     )
     
     try:
+        crew_info = active_crews[user_id]
+        crew = crew_info["crew"]
+        stats = crew_info["stats"]
+        
         # Create a specific task for this command
         task = Task(
             description=task_description,
-            agent=active_crews[user_id].agents[0],
+            agent=crew.agents[0],
             expected_output="Task completion report",
         )
         
         # Add task to crew
-        active_crews[user_id].tasks.append(task)
+        crew.tasks.append(task)
+        
+        # Record start time
+        stats["start_time"] = datetime.now()
         
         # Run the crew
-        result = active_crews[user_id].kickoff()
+        result = crew.kickoff()
+        
+        # Record end time and calculate duration
+        stats["end_time"] = datetime.now()
+        stats["total_time"] = (stats["end_time"] - stats["start_time"]).total_seconds()
+        
+        # Update status
+        active_crews[user_id]["status"] = "completed"
         
         # Send result (truncate if too long)
-        result_str = str(result)[:4000]  # Telegram limit
+        result_str = str(result)[:3500]  # Telegram limit
+        
+        # Send completion message with stats
+        completion_msg = (
+            f"*✅ Task completed!*\n\n"
+            f"*Duration:* {stats['total_time']:.1f} seconds\n"
+            f"*Agents involved:* {len(crew.agents)}\n"
+            f"*Steps completed:* {len(stats['steps'])}\n\n"
+            f"*Results:*\n{result_str}"
+        )
+        
         await update.message.reply_text(
-            f"✅ *Task completed!*\n\n{result_str}",
-            parse_mode="Markdown"
+            completion_msg,
+            parse_mode=ParseMode.MARKDOWN
         )
         
     except Exception as e:
+        active_crews[user_id]["status"] = "error"
+        error_msg = f"❌ *Error:* {str(e)}\n\n*Please check the logs for more details.*"
         await update.message.reply_text(
-            f"❌ *Error:* {str(e)}",
-            parse_mode="Markdown"
+            error_msg,
+            parse_mode=ParseMode.MARKDOWN
         )
+
+async def show_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /stats command - Show workflow statistics"""
+    user_id = update.message.from_user.id
+    
+    if user_id not in active_crews:
+        await update.message.reply_text(
+            "❌ No crew found. Use /project to create one first.",
+            parse_mode=ParseMode.MARKDOWN
+        )
+        return
+    
+    crew_info = active_crews[user_id]
+    stats = crew_info.get("stats", {})
+    
+    start_time = stats.get("start_time", "N/A")
+    end_time = stats.get("end_time", "N/A")
+    total_time = stats.get("total_time", 0)
+    
+    await update.message.reply_text(
+        f"*📊 Workflow Statistics:*\n\n"
+        f"*Start Time:* {start_time}\n"
+        f"*End Time:* {end_time}\n"
+        f"*Total Time:* {total_time:.1f} seconds\n"
+        f"*Steps Completed:* {len(stats.get('steps', []))}\n\n"
+        f"*Status:* {crew_info.get('status', 'unknown').upper()}",
+        parse_mode=ParseMode.MARKDOWN
+    )
+
+async def stop_crew(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /stop command - Stop current crew and start new one"""
+    user_id = update.message.from_user.id
+    
+    if user_id not in active_crews:
+        await update.message.reply_text(
+            "❌ No active crew found.",
+            parse_mode=ParseMode.MARKDOWN
+        )
+        return
+    
+    del active_crews[user_id]
+    
+    await update.message.reply_text(
+        "*✅ Crew stopped.*\n\n"
+        "You can now create a new crew with /project.",
+        parse_mode=ParseMode.MARKDOWN
+    )
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle general messages"""
     await update.message.reply_text(
         "🤖 I'm a multi-agent CrewAI bot. Use /start to see available commands.",
-        parse_mode="Markdown"
+        parse_mode=ParseMode.MARKDOWN
     )
 
 def main():
@@ -246,6 +362,8 @@ def main():
     application.add_handler(CommandHandler("agents", list_agents))
     application.add_handler(CommandHandler("project", create_project_crew))
     application.add_handler(CommandHandler("tasks", run_tasks))
+    application.add_handler(CommandHandler("stats", show_stats))
+    application.add_handler(CommandHandler("stop", stop_crew))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     
     print("✅ Bot started successfully!")
