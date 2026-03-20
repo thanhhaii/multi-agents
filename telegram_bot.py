@@ -10,20 +10,29 @@ import asyncio
 import time
 from datetime import datetime
 from dotenv import load_dotenv
-from telegram import Update, ParseMode
+from telegram import Update
+from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from crewai import Agent, Task, Crew, Process
+from langchain_ollama import ChatOllama
 
 # Load environment variables
 load_dotenv()
 
 # Ollama configuration
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "glm-4.7-flash:latest")
 
 # Set OpenAI API key (required by CrewAI even for Ollama)
 os.environ.setdefault("OPENAI_API_KEY", "not-needed-for-ollama")
 os.environ.setdefault("OPENAI_API_BASE", OLLAMA_BASE_URL)
+
+# Initialize the LLM
+llm = ChatOllama(
+    base_url=OLLAMA_BASE_URL,
+    model=OLLAMA_MODEL,
+    temperature=0.7,
+)
 
 # Bot configuration
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "8653461556:AAGaJy-G4xCAALHKwaYTivfH6cIYMiwJcjo")
@@ -38,6 +47,7 @@ def create_ba_agent():
         role="Business Analyst",
         goal="Analyze business requirements and create detailed specifications",
         backstory="You are an experienced Business Analyst with 10+ years of experience.",
+        llm=llm,
         verbose=False,
     )
 
@@ -47,6 +57,7 @@ def create_dev_agent():
         role="Senior Developer",
         goal="Write clean, efficient, and well-documented code",
         backstory="You are a Senior Developer with expertise in modern frameworks.",
+        llm=llm,
         verbose=False,
     )
 
@@ -56,6 +67,7 @@ def create_qc_agent():
         role="Quality Control Specialist",
         goal="Ensure the highest quality of deliverables through thorough testing",
         backstory="You are a meticulous QC Specialist who never misses bugs.",
+        llm=llm,
         verbose=False,
     )
 
@@ -65,6 +77,7 @@ def create_po_agent():
         role="Product Owner",
         goal="Define product vision, prioritize features, and ensure stakeholder satisfaction",
         backstory="You are a visionary Product Owner who understands both business and technology.",
+        llm=llm,
         verbose=False,
     )
 
