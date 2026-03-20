@@ -35,7 +35,7 @@ def ollama_chat(prompt, model=OLLAMA_MODEL, timeout=300):
         try:
             start_time = time.time()
             response = requests.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
+                f"{OLLAMA_BASE_URL}/chat/completions",
                 json={
                     "model": model,
                     "messages": [
@@ -356,7 +356,7 @@ def run_project_workflow(requirements):
     print("=" * 60)
     
     # Initialize statistics
-    workflow_stats["start_time"] = datetime.now().isoformat()
+    workflow_stats["start_time"] = time.time()
     agents = create_agents()
     
     # Initialize agent statistics
